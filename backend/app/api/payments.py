@@ -36,6 +36,10 @@ _webhook_attempts: dict[str, list[float]] = defaultdict(list)
 
 def _check_webhook_rate_limit(identifier: str) -> None:
     now = time.time()
+    if len(_webhook_attempts) > 5000:
+        cutoff = now - 60
+        for k in [k for k, ts in _webhook_attempts.items() if not ts or ts[-1] < cutoff]:
+            _webhook_attempts.pop(k, None)
     attempts = [t for t in _webhook_attempts[identifier] if now - t < 60]
     _webhook_attempts[identifier] = attempts
     if len(attempts) >= 10:
@@ -77,6 +81,12 @@ def get_payment(
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
         if order.student_id != user.id:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Not your payment")
+    elif user.role == Role.VENDOR:
+        order = db.get(Order, p.order_id)
+        if order is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found")
+        if user.vendor_id is None or order.vendor_id != user.vendor_id:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Not your vendor's payment")
     return {
         "id": p.id,
         "order_id": p.order_id,
@@ -99,6 +109,10 @@ async def mock_complete(
 
     It simulates the provider server by firing the webhook handler internally,
     exactly like a real provider would call POST /api/payments/webhook."""
+    if settings.is_prod():
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Mock payment endpoints are disabled in production"
+        )
     payment = db.get(Payment, body.payment_id)
     if payment is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Payment not found")
@@ -128,6 +142,10 @@ async def mock_fail(
     student: User = Depends(require_role(Role.STUDENT)),
 ):
     """DEMO ONLY: simulates a declined payment at the provider."""
+    if settings.is_prod():
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Mock payment endpoints are disabled in production"
+        )
     payment = db.get(Payment, body.payment_id)
     if payment is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Payment not found")

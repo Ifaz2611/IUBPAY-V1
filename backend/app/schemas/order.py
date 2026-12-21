@@ -10,7 +10,7 @@ class OrderItemIn(BaseModel):
 
 class OrderCreate(BaseModel):
     vendor_id: str
-    items: list[OrderItemIn] = Field(min_length=1)
+    items: list[OrderItemIn] = Field(min_length=1, max_length=50)
     idempotency_key: str = Field(min_length=8, max_length=64)
 
     @field_validator("items")
@@ -25,6 +25,10 @@ class OrderCreate(BaseModel):
 class OrderStatusUpdate(BaseModel):
     status: str
     version: int | None = None
+
+
+class PickupVerifyRequest(BaseModel):
+    pickup_code: str = Field(min_length=1, max_length=16)
 
 
 class OrderItemOut(BaseModel):

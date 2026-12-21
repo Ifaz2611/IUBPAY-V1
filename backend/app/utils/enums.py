@@ -46,7 +46,7 @@ class OrderStatus(StrEnum):
 ALLOWED_TRANSITIONS: dict["OrderStatus", set["OrderStatus"]] = {
     OrderStatus.PENDING_PAYMENT: {OrderStatus.PAYMENT_PROCESSING, OrderStatus.CANCELLED},
     OrderStatus.PAYMENT_PROCESSING: {OrderStatus.PAID, OrderStatus.PAYMENT_FAILED},
-    OrderStatus.PAYMENT_FAILED: {OrderStatus.PENDING_PAYMENT},
+    OrderStatus.PAYMENT_FAILED: {OrderStatus.PENDING_PAYMENT, OrderStatus.PAYMENT_PROCESSING},
     OrderStatus.PAID: {OrderStatus.ACCEPTED, OrderStatus.REJECTED, OrderStatus.CANCELLED},
     OrderStatus.ACCEPTED: {OrderStatus.PREPARING, OrderStatus.REJECTED},
     OrderStatus.PREPARING: {OrderStatus.READY},

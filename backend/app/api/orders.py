@@ -7,7 +7,7 @@ from app.core.dependencies import get_current_user, require_role
 from app.db.session import get_db
 from app.models.order import Order
 from app.models.user import User
-from app.schemas.order import OrderCreate, OrderOut, OrderStatusUpdate
+from app.schemas.order import OrderCreate, OrderOut, OrderStatusUpdate, PickupVerifyRequest
 from app.services.audit_service import audit
 from app.services.order_service import create_order, transition_order
 from app.services.payment_service import create_and_process_refund
@@ -130,14 +130,14 @@ def get_order(
 @router.post("/api/orders/{order_id}/verify-pickup")
 def verify_pickup(
     order_id: str,
-    body: dict,
+    body: PickupVerifyRequest,
     db: Session = Depends(get_db),
     user: User = Depends(require_role(Role.VENDOR, Role.ADMIN)),
 ):
     order = _get_order(db, order_id)
     if user.role == Role.VENDOR and (user.vendor_id is None or order.vendor_id != user.vendor_id):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Not your vendor's order")
-    code = (body.get("pickup_code") or "").strip().upper()
+    code = body.pickup_code.strip().upper()
     import hmac
 
     if not hmac.compare_digest(code, order.pickup_code.upper()):
@@ -176,15 +176,23 @@ def update_order_status(
     expected = body.version if hasattr(body, "version") and body.version else None
     transition_order(db, order, new_status, actor_id=user.id, expected_version=expected)
 
-    # Vendor rejection after payment triggers an automatic refund.
-    if new_status in (OrderStatus.REJECTED,):
+    # Rejection or cancellation after payment triggers an automatic refund
+    # (admin cancellation bypasses the student-only cancel endpoint).
+    if new_status in (OrderStatus.REJECTED, OrderStatus.CANCELLED):
         succeeded_payment = next(
             (p for p in order.payments if p.status == PaymentStatus.SUCCEEDED), None
         )
         if succeeded_payment and order.status != OrderStatus.REFUNDED:
             transition_order(db, order, OrderStatus.REFUND_PENDING, actor_id=user.id)
             create_and_process_refund(
-                db, payment=succeeded_payment, reason="Vendor rejected order", processed_by=user.id
+                db,
+                payment=succeeded_payment,
+                reason=(
+                    "Vendor rejected order"
+                    if new_status == OrderStatus.REJECTED
+                    else "Order cancelled"
+                ),
+                processed_by=user.id,
             )
 
     db.commit()

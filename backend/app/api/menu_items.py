@@ -34,6 +34,12 @@ def get_menu(
     vendor = db.get(Vendor, vendor_id)
     if vendor is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Vendor not found")
+    if include_unavailable and viewer.role != Role.ADMIN:
+        if viewer.role != Role.VENDOR or viewer.vendor_id != vendor_id:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Only the vendor's staff or an admin may view unavailable items",
+            )
     base = select(MenuItem).where(MenuItem.vendor_id == vendor_id)
     if not include_unavailable:
         base = base.where(MenuItem.is_available.is_(True))

@@ -12,10 +12,10 @@ class MockCompleteRequest(BaseModel):
 
 class WebhookPayload(BaseModel):
     event: str = Field(pattern="^(payment.succeeded|payment.failed)$")
-    payment_id: str
-    provider_transaction_id: str
+    payment_id: str = Field(min_length=1, max_length=64)
+    provider_transaction_id: str = Field(min_length=1, max_length=64)
     amount_taka: int
-    failure_reason: str | None = None
+    failure_reason: str | None = Field(default=None, max_length=255)
 
 
 class PaymentOut(BaseModel):

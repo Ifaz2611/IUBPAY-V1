@@ -20,7 +20,7 @@ router = APIRouter(prefix="/api/vendors", tags=["vendors"])
 
 @router.get("/me/sales")
 def my_vendor_sales(
-    days: int | None = None,
+    days: int | None = Query(default=None, ge=1, le=3650),
     db: Session = Depends(get_db),
     user: User = Depends(require_role(Role.VENDOR)),
 ):
@@ -110,6 +110,33 @@ def create_vendor(
     return vendor
 
 
+def _suspend_vendor_and_reject_live_orders(db: Session, vendor: Vendor, actor_id: str) -> list[str]:
+    """Mark vendor suspended and reject+refund all paid orders not yet started.
+
+    Shared by POST /suspend and PATCH status=SUSPENDED so both paths enforce the
+    same automatic refund guarantees. Caller owns the transaction (commit/rollback).
+    """
+    vendor.status = VendorStatus.SUSPENDED
+    live_orders = db.scalars(
+        select(Order).where(Order.vendor_id == vendor.id, Order.status == OrderStatus.PAID)
+    ).all()
+    refunded: list[str] = []
+    for order in live_orders:
+        transition_order(db, order, OrderStatus.REJECTED, actor_id=actor_id)
+        payment = next((p for p in order.payments if p.status == PaymentStatus.SUCCEEDED), None)
+        if payment:
+            transition_order(db, order, OrderStatus.REFUND_PENDING, actor_id=actor_id)
+            create_and_process_refund(
+                db,
+                payment=payment,
+                reason="Vendor suspended",
+                processed_by=actor_id,
+                commit=False,
+            )
+            refunded.append(order.order_number)
+    return refunded
+
+
 @router.patch("/{vendor_id}", response_model=VendorOut)
 def update_vendor(
     vendor_id: str,
@@ -119,10 +146,23 @@ def update_vendor(
 ):
     vendor = _get_vendor_or_404(db, vendor_id)
     changes = body.model_dump(exclude_unset=True, exclude_none=True)
-    for field, value in changes.items():
-        setattr(vendor, field, value)
-    audit(db, admin.id, "vendor.updated", "vendor", vendor.id, changes)
-    db.commit()
+    requested_status = changes.pop("status", None) if "status" in changes else None
+    try:
+        for field, value in changes.items():
+            setattr(vendor, field, value)
+        meta = dict(changes)
+        if requested_status is not None:
+            target = VendorStatus(requested_status)
+            if target == VendorStatus.SUSPENDED:
+                meta["refunded"] = _suspend_vendor_and_reject_live_orders(db, vendor, admin.id)
+            else:
+                vendor.status = target
+            meta["status"] = target.value
+        audit(db, admin.id, "vendor.updated", "vendor", vendor.id, meta)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     db.refresh(vendor)
     return vendor
 
@@ -134,26 +174,10 @@ def suspend_vendor(
     admin: User = Depends(require_role(Role.ADMIN)),
 ):
     vendor = _get_vendor_or_404(db, vendor_id)
-    vendor.status = VendorStatus.SUSPENDED
-    # Auto-reject any paid orders that have not started preparation.
+    # Auto-reject paid orders that have not started preparation and refund them.
     # Only PAID is auto-refunded atomically; ACCEPTED/PREPARING require manual vendor action.
-    live_orders = db.scalars(
-        select(Order).where(Order.vendor_id == vendor_id, Order.status == OrderStatus.PAID)
-    ).all()
-    refunded = []
     try:
-        for order in live_orders:
-            transition_order(db, order, OrderStatus.REJECTED, actor_id=admin.id)
-            payment = next((p for p in order.payments if p.status == PaymentStatus.SUCCEEDED), None)
-            if payment:
-                create_and_process_refund(
-                    db,
-                    payment=payment,
-                    reason="Vendor suspended",
-                    processed_by=admin.id,
-                    commit=False,
-                )
-                refunded.append(order.order_number)
+        refunded = _suspend_vendor_and_reject_live_orders(db, vendor, admin.id)
         audit(db, admin.id, "vendor.suspended", "vendor", vendor.id, {"refunded": refunded})
         db.commit()
     except Exception:

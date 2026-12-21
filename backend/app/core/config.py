@@ -54,9 +54,7 @@ class Settings(BaseSettings):
                     f"Invalid CORS origin '{origin}': must be a valid URL with http or https scheme"
                 )
             if parsed.path and parsed.path != "/":
-                raise ValueError(
-                    f"Invalid CORS origin '{origin}': origins must not include a path"
-                )
+                raise ValueError(f"Invalid CORS origin '{origin}': origins must not include a path")
             if parsed.query or parsed.fragment:
                 raise ValueError(
                     f"Invalid CORS origin '{origin}': origins must not include query or fragment"

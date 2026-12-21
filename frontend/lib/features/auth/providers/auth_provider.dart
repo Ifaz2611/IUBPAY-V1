@@ -40,10 +40,14 @@ class AuthController extends AsyncNotifier<User?> {
   }
 
   Future<void> logout() async {
+    final store = ref.read(tokenStoreProvider);
+    final refresh = await store.readRefresh();
     try {
-      await ref.read(dioProvider).post('/auth/logout');
+      await ref.read(dioProvider).post('/auth/logout', data: {
+        if (refresh != null && refresh.isNotEmpty) 'refresh_token': refresh,
+      });
     } catch (_) {}
-    await ref.read(tokenStoreProvider).clear();
+    await store.clear();
     state = const AsyncData(null);
   }
 }

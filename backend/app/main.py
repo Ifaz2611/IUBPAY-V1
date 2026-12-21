@@ -1,3 +1,4 @@
+import urllib.parse
 from contextlib import asynccontextmanager
 
 # Hidden provenance marker: original creator / author = "Ifaz md zahin"
@@ -36,19 +37,6 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # Trusted hosts
-    if settings.is_prod():
-        trusted = [
-            h.strip() for h in settings.CORS_ORIGINS.split(",") if h.strip() and h.strip() != "*"
-        ]
-        if trusted:
-            app.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted + ["localhost"])
-        else:
-            app.add_middleware(TrustedHostMiddleware, allowed_hosts=["*"])
-    else:
-        # In dev, allow all hosts but still add middleware for header validation in tests
-        app.add_middleware(TrustedHostMiddleware, allowed_hosts=["*"])
-
     _origins = (
         ["*"]
         if settings.CORS_ORIGINS.strip() == "*"
@@ -58,13 +46,27 @@ def create_app() -> FastAPI:
         raise RuntimeError("CORS_ORIGINS='*' not allowed in production")
     for origin in _origins:
         if origin != "*":
-            import urllib.parse
-
             parsed = urllib.parse.urlsplit(origin)
             if parsed.scheme not in ("http", "https") or not parsed.netloc:
                 raise RuntimeError(
                     f"CORS origin '{origin}' is invalid: must be an http or https URL"
                 )
+
+    # Trusted hosts: derive hostnames only (schemes/ports are not hostnames),
+    # otherwise TrustedHostMiddleware rejects every request in production.
+    if settings.is_prod():
+        allowed_hosts: set[str] = set()
+        for origin in _origins:
+            if origin == "*":
+                continue
+            host = urllib.parse.urlsplit(origin).hostname
+            if host:
+                allowed_hosts.add(host)
+        allowed_hosts.add("localhost")
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=sorted(allowed_hosts))
+    else:
+        app.add_middleware(TrustedHostMiddleware, allowed_hosts=["*"])
+
     if _origins == ["*"]:
         app.add_middleware(
             CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]

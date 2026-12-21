@@ -35,8 +35,8 @@ class TestUserCreate(BaseModel):
     email: LenientEmail
     password: str = Field(min_length=8, max_length=128)
     role: str = Field(pattern="^(student|vendor|admin)$")
-    student_id: str | None = None
-    phone: str | None = None
+    student_id: str | None = Field(default=None, max_length=32)
+    phone: str | None = Field(default=None, max_length=32)
 
 
 class UserOut(BaseModel):

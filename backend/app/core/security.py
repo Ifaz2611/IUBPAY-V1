@@ -95,6 +95,11 @@ def revoke_token(token: str) -> None:
         jti = payload.get("jti")
         exp = payload.get("exp")
         if jti and exp:
+            # Opportunistically purge expired entries so the in-memory
+            # blacklist cannot grow without bound.
+            now_ts = datetime.now(UTC).timestamp()
+            for stale in [k for k, v in _revoked_jtis.items() if v < now_ts]:
+                _revoked_jtis.pop(stale, None)
             _revoked_jtis[jti] = float(exp)
     except jwt.PyJWTError:
         pass

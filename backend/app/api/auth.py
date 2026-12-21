@@ -31,6 +31,14 @@ _DUMMY_HASH = hash_password("dummy-password-for-timing-mitigation-IUB-PAY-2026")
 
 def _check_rate_limit(identifier: str) -> None:
     now = time.time()
+    # Bound memory: prune stale identifiers so random emails cannot grow the
+    # in-memory maps without limit.
+    if len(_login_attempts) > 5000:
+        cutoff = now - 60
+        for k in [k for k, ts in _login_attempts.items() if not ts or ts[-1] < cutoff]:
+            _login_attempts.pop(k, None)
+        for k in [k for k, until in _lockouts.items() if until <= now]:
+            _lockouts.pop(k, None)
     # lockout check
     until = _lockouts.get(identifier, 0)
     if now < until:
@@ -128,12 +136,29 @@ def refresh(body: RefreshRequest, db: Session = Depends(get_db)):
     }
 
 
+class LogoutRequest(BaseModel):
+    refresh_token: str | None = None
+
+
 @router.post("/logout")
-def logout(request: Request, user: User = Depends(get_current_user)):
+def logout(
+    request: Request,
+    body: LogoutRequest | None = None,
+    user: User = Depends(get_current_user),
+):
     auth = request.headers.get("Authorization", "")
     token = auth.replace("Bearer ", "") if auth.startswith("Bearer ") else ""
     if token:
         revoke_token(token)
+    # Also revoke the refresh token when the client supplies it (only if it
+    # actually belongs to the authenticated user).
+    if body is not None and body.refresh_token:
+        try:
+            payload = decode_access_token(body.refresh_token, verify_type="refresh")
+            if payload.get("sub") == user.id:
+                revoke_token(body.refresh_token)
+        except Exception:  # noqa: S110 - ignore invalid/foreign refresh tokens
+            pass
     return {"status": "logged out"}
 
 

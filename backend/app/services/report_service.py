@@ -203,10 +203,21 @@ CSV_COLUMNS = [
 ]
 
 
+# Spreadsheet applications may execute cells that begin with these characters.
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value):
+    """Neutralise CSV/spreadsheet formula injection in text cells."""
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 def _csv_encode_row(values: list) -> str:
-    """Encode one CSV row (properly quoted) and return it with a newline."""
+    """Encode one CSV row (properly quoted, formula-safe) and return it with a newline."""
     buf = io.StringIO()
-    csv.writer(buf).writerow(values)
+    csv.writer(buf).writerow([_csv_safe(v) for v in values])
     return buf.getvalue()
 
 

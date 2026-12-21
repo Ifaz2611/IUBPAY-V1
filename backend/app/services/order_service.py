@@ -55,9 +55,13 @@ def create_order(
 
     SECURITY: prices always come from the database, never from the client.
     Runs in a single transaction; unique idempotency_key prevents duplicates.
+    Idempotency keys are scoped per student so one student can never retrieve
+    another student's order by replaying a key.
     """
     existing = db.scalar(select(Order).where(Order.idempotency_key == idempotency_key))
     if existing is not None:
+        if existing.student_id != student_id:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Idempotency key already used")
         return existing
 
     vendor = db.get(Vendor, vendor_id)
@@ -121,9 +125,13 @@ def create_order(
         db.commit()
     except IntegrityError:
         db.rollback()
-        # Race on idempotency_key: re-fetch existing
+        # Race on idempotency_key: re-fetch existing for this student only.
         existing = db.scalar(select(Order).where(Order.idempotency_key == idempotency_key))
         if existing is not None:
+            if existing.student_id != student_id:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "Idempotency key already used"
+                ) from None
             return existing
         raise
     db.refresh(order)
